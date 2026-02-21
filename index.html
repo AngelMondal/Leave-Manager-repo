@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Enterprise Leave Manager - Angel Mondal</title>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<style>
+*{box-sizing:border-box}
+body{
+margin:0;
+font-family:Arial,Helvetica,sans-serif;
+background:url('https://images.unsplash.com/photo-1492724441997-5dc865305da7?q=80&w=2070&auto=format&fit=crop') no-repeat center center/cover;
+min-height:100vh;
+}
+
+/* Overlay */
+body::before{
+content:"";
+position:fixed;
+top:0;left:0;
+width:100%;height:100%;
+background:rgba(255,255,255,0.85);
+backdrop-filter:blur(6px);
+z-index:-1;
+}
+
+header{
+background:#1f2937;
+color:#fff;
+padding:15px;
+font-size:22px;
+text-align:center;
+}
+
+/* ===== LOGIN DESIGN ===== */
+.login-wrapper{
+display:flex;
+justify-content:center;
+align-items:center;
+height:100vh;
+}
+
+.login-card{
+width:350px;
+padding:40px 30px;
+border-radius:16px;
+background:linear-gradient(135deg,#6d5dfc,#c32ccf);
+box-shadow:0 15px 40px rgba(0,0,0,0.3);
+color:#fff;
+animation:fadeIn 0.8s ease-in-out;
+}
+
+@keyframes fadeIn{
+from{opacity:0;transform:translateY(-20px)}
+to{opacity:1;transform:translateY(0)}
+}
+
+.login-card h2{
+text-align:center;
+margin-bottom:30px;
+}
+
+.login-card input{
+width:100%;
+padding:12px;
+margin-bottom:15px;
+border:none;
+border-radius:8px;
+outline:none;
+}
+
+.login-card button{
+width:100%;
+padding:12px;
+border:none;
+border-radius:25px;
+background:#fff;
+color:#6d5dfc;
+font-weight:bold;
+cursor:pointer;
+transition:0.3s;
+}
+
+.login-card button:hover{
+transform:scale(1.05);
+}
+
+.error-msg{
+color:#ffe4e6;
+font-size:13px;
+min-height:18px;
+text-align:center;
+margin-bottom:10px;
+}
+
+/* ===== MAIN SYSTEM ===== */
+.container{padding:20px;background:#eef1f5}
+.card{background:#fff;padding:15px;margin-bottom:15px;border-radius:8px;box-shadow:0 3px 10px rgba(0,0,0,0.1)}
+input,select{padding:8px;margin:5px}
+.sys-btn{background:#2563eb;color:#fff;border:none;border-radius:4px;padding:8px;cursor:pointer}
+.sys-btn:hover{background:#1d4ed8}
+.small-btn{padding:4px 8px;font-size:12px;border:none;border-radius:4px;color:#fff;cursor:pointer}
+.delete-btn{background:#dc2626}
+.fade-out{animation:fadeOut 0.5s forwards}
+@keyframes fadeOut{from{opacity:1;transform:scale(1)}to{opacity:0;transform:scale(0.8)}}
+.undo-toast{position:fixed;bottom:20px;right:20px;background:#111;color:#fff;padding:12px 20px;border-radius:8px;box-shadow:0 5px 15px rgba(0,0,0,0.3);animation:fadeIn 0.3s;z-index:9999}
+.undo-toast button{margin-left:10px;padding:5px 10px;background:#2563eb;color:#fff;border:none;border-radius:4px;cursor:pointer}
+.edit-btn{background:#16a34a}
+table{border-collapse:collapse;width:100%}
+th,td{border:1px solid #ccc;padding:6px;text-align:center;vertical-align:top}
+th{background:#374151;color:#fff}
+footer{text-align:center;padding:10px;background:#1f2937;color:#fff}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:15px}
+</style>
+</head>
+<body>
+
+<!-- LOGIN SECTION -->
+<div id="loginSection" class="login-wrapper">
+<div class="login-card">
+<h2>Enterprise Login</h2>
+<input type="password" id="adminPassword" placeholder="Enter Admin Password">
+<div id="loginError" class="error-msg"></div>
+<button onclick="login()">Login</button>
+</div>
+</div>
+
+<!-- MAIN SYSTEM -->
+<div id="mainContent" style="display:none">
+<header>Enterprise Leave Manager</header>
+<div class="container">
+<div class="grid">
+
+<div class="card">
+<h3>System Controls</h3>
+<select id="yearSelector"></select>
+<button class="sys-btn" onclick="resetSelectedYear()">Reset Year</button>
+<button class="sys-btn" onclick="downloadExcel()">Export Excel</button>
+<button class="sys-btn" onclick="changePassword()">Change Password</button>
+<button class="sys-btn" onclick="logout()">Logout</button>
+</div>
+
+<div class="card">
+<h3>Add Employee</h3>
+<input id="empId" placeholder="Employee ID">
+<input id="empName" placeholder="Employee Name">
+<button class="sys-btn" onclick="addEmployee()">Add</button>
+</div>
+
+<div class="card">
+<h3>Add Leave</h3>
+<select id="leaveEmp"></select>
+<select id="leaveType">
+<option value="Casual">Casual</option>
+<option value="Medical">Medical</option>
+<option value="Annual">Annual</option>
+</select>
+<input type="date" id="leaveDate">
+<button class="sys-btn" onclick="addLeave()">Add Leave</button>
+</div>
+
+<div class="card">
+<h3>Dashboard</h3>
+<canvas id="leaveChart"></canvas>
+</div>
+
+</div>
+
+<div class="card">
+<h3>Employee Leave Table</h3>
+<div id="tableContainer"></div>
+</div>
+</div>
+
+<footer>© 2026 Angel Mondal | Enterprise Edition</footer>
+</div>
+
+<script>
+"use strict";
+
+let ADMIN_PASSWORD = localStorage.getItem("adminPassword") || "admin123";
+const MAX = { Casual:12, Medical:30, Annual:30 };
+
+let employees = JSON.parse(localStorage.getItem("employees") || "[]");
+let leaves = JSON.parse(localStorage.getItem("leaves") || "[]");
+let auditLog = JSON.parse(localStorage.getItem("auditLog") || "[]");
+let undoStack = null;
+let undoTimer = null;
+
+const months=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+
+function save(){
+localStorage.setItem("employees",JSON.stringify(employees));
+localStorage.setItem("leaves",JSON.stringify(leaves));
+}
+
+function login(){
+const pwd=document.getElementById("adminPassword").value;
+if(pwd===ADMIN_PASSWORD){
+document.getElementById("loginSection").style.display="none";
+document.getElementById("mainContent").style.display="block";
+initYear();
+loadEmployees();
+renderTable();
+renderChart();
+}else{
+document.getElementById("loginError").innerText="Incorrect password";
+}
+}
+
+document.getElementById("adminPassword").addEventListener("keypress",function(e){
+if(e.key==="Enter") login();
+});
+
+function logout(){ location.reload(); }
+
+function initYear(){
+const selector=document.getElementById("yearSelector");
+selector.innerHTML="";
+const years=new Set();
+leaves.forEach(l=>{ if(l.date) years.add(new Date(l.date).getFullYear()); });
+years.add(new Date().getFullYear());
+[...years].sort().forEach(y=>{
+const opt=document.createElement("option");
+opt.value=y; opt.textContent=y;
+selector.appendChild(opt);
+});
+selector.value=new Date().getFullYear();
+selector.onchange=()=>{renderTable();renderChart();};
+}
+
+function addEmployee(){
+const id=document.getElementById("empId").value.trim();
+const name=document.getElementById("empName").value.trim();
+if(!id||!name) return alert("Enter data");
+if(employees.find(e=>e.id===id)) return alert("Duplicate ID");
+employees.push({id,name});
+save(); loadEmployees(); renderTable();
+}
+
+function editEmployee(id){
+const emp=employees.find(e=>e.id===id);
+if(!emp) return;
+const newName=prompt("Edit name",emp.name);
+if(newName){ emp.name=newName; save(); renderTable(); }
+}
+
+function deleteEmployee(id){
+if(confirm("Delete employee?")){
+employees=employees.filter(e=>e.id!==id);
+leaves=leaves.filter(l=>l.empId!==id);
+save(); loadEmployees(); renderTable(); renderChart();
+}
+}
+
+function loadEmployees(){
+const select=document.getElementById("leaveEmp");
+select.innerHTML="";
+employees.forEach(e=>{
+const opt=document.createElement("option");
+opt.value=e.id; opt.textContent=e.name;
+select.appendChild(opt);
+});
+}
+
+function addLeave(){
+const emp=document.getElementById("leaveEmp").value;
+const type=document.getElementById("leaveType").value;
+const date=document.getElementById("leaveDate").value;
+if(!date) return;
+if(leaves.find(l=>l.empId===emp && l.date===date && l.type===type))
+return alert("Duplicate leave");
+const year=new Date(date).getFullYear();
+const used=leaves.filter(l=>l.empId===emp && l.type===type && new Date(l.date).getFullYear()===year).length;
+if(used>=MAX[type]) return alert("No balance");
+leaves.push({empId:emp,type,date});
+save(); renderTable(); renderChart();
+}
+
+function deleteLeave(empId,date,type){
+
+const targetDate = new Date(date).toISOString().split("T")[0];
+const index = leaves.findIndex(l => 
+    l.empId === empId &&
+    new Date(l.date).toISOString().split("T")[0] === targetDate &&
+    l.type === type
+);
+
+if(index === -1){
+    alert("Leave entry not found or already deleted.");
+    return;
+}
+
+if(confirm("Delete this leave entry?")){
+
+    undoStack = { ...leaves[index] };
+
+    auditLog.push({action:"DELETE",empId:empId,type:type,date:date,time:new Date().toISOString()});
+    localStorage.setItem("auditLog",JSON.stringify(auditLog));
+
+    leaves.splice(index,1);
+    save();
+
+    renderTable();
+    renderChart();
+
+    showUndoToast();
+
+}
+
+}
+
+function showUndoToast(){
+if(undoTimer) clearTimeout(undoTimer);
+const toast=document.createElement("div");
+toast.className="undo-toast";
+toast.innerHTML='Leave deleted <button onclick="undoDelete()">Undo</button>';
+document.body.appendChild(toast);
+undoTimer=setTimeout(()=>{toast.remove();undoStack=null;},5000);
+}
+
+function undoDelete(){
+if(!undoStack) return;
+leaves.push(undoStack);
+save();
+renderTable();
+renderChart();
+undoStack=null;
+const toast=document.querySelector(".undo-toast");
+if(toast) toast.remove();
+alert("Leave restored successfully");
+}
+
+// original function header retained for compatibility
+function deleteLeave_original(empId,date,type){
+
+// Normalize date to ISO (prevents mismatch bugs)
+const targetDate = new Date(date).toISOString().split("T")[0];
+
+const index = leaves.findIndex(l => 
+    l.empId === empId &&
+    new Date(l.date).toISOString().split("T")[0] === targetDate &&
+    l.type === type
+);
+
+if(index === -1){
+    alert("Leave entry not found or already deleted.");
+    return;
+}
+
+if(confirm("Delete this leave entry?")){
+    leaves.splice(index,1);
+    save();
+    renderTable();
+    renderChart();
+}
+
+}
+
+function renderTable(){
+const year=parseInt(document.getElementById("yearSelector").value);
+let html="<table><tr><th>ID</th><th>Name</th>";
+months.forEach(m=> html += "<th>"+m+"</th>");
+html += "<th>Total</th><th>Actions</th></tr>";
+
+employees.forEach(emp=>{
+let total=0;
+html += "<tr><td>"+emp.id+"</td><td>"+emp.name+"</td>";
+for(let m=0;m<12;m++){
+const monthLeaves = leaves.filter(l=>
+l.empId===emp.id &&
+new Date(l.date).getFullYear()===year &&
+new Date(l.date).getMonth()===m);
+const count=monthLeaves.length;
+total+=count;
+html += "<td>";
+monthLeaves.forEach(l=>{
+html += `<div>${new Date(l.date).getDate()} (${l.type})
+<button class="small-btn delete-btn" onclick="deleteLeave('${emp.id}','${l.date}','${l.type}')">×</button>
+</div>`;
+});
+html += "</td>";
+}
+html += "<td>"+total+"</td>";
+html += `<td>
+<button class="small-btn edit-btn" onclick="editEmployee('${emp.id}')">Edit</button>
+<button class="small-btn delete-btn" onclick="deleteEmployee('${emp.id}')">Delete</button>
+</td></tr>`;
+});
+html += "</table>";
+document.getElementById("tableContainer").innerHTML=html;
+}
+
+let chart;
+function renderChart(){
+const year=parseInt(document.getElementById("yearSelector").value);
+const counts=[0,0,0];
+leaves.forEach(l=>{
+if(new Date(l.date).getFullYear()===year){
+if(l.type==="Casual") counts[0]++;
+if(l.type==="Medical") counts[1]++;
+if(l.type==="Annual") counts[2]++;
+}
+});
+if(chart) chart.destroy();
+chart=new Chart(document.getElementById("leaveChart"),{
+type:"bar",
+data:{labels:["Casual","Medical","Annual"],datasets:[{data:counts}]}
+});
+}
+
+function downloadExcel(){
+const year=parseInt(document.getElementById("yearSelector").value);
+const data=[["ID","Name",...months,"Total"]];
+employees.forEach(emp=>{
+let row=[emp.id,emp.name];
+let total=0;
+for(let m=0;m<12;m++){
+const count=leaves.filter(l=>
+l.empId===emp.id &&
+new Date(l.date).getFullYear()===year &&
+new Date(l.date).getMonth()===m).length;
+row.push(count); total+=count;
+}
+row.push(total); data.push(row);
+});
+const ws=XLSX.utils.aoa_to_sheet(data);
+const wb=XLSX.utils.book_new();
+XLSX.utils.book_append_sheet(wb,ws,"Report");
+XLSX.writeFile(wb,"Enterprise_Report_"+year+".xlsx");
+}
+
+function resetSelectedYear(){
+const year=parseInt(document.getElementById("yearSelector").value);
+if(confirm("Reset year?")){
+leaves=leaves.filter(l=>new Date(l.date).getFullYear()!==year);
+save(); renderTable(); renderChart();
+}
+}
+
+function changePassword(){
+const p=prompt("New password");
+if(p){ ADMIN_PASSWORD=p; localStorage.setItem("adminPassword",p); }
+}
+</script>
+</body>
+</html>
